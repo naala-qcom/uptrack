@@ -300,18 +300,68 @@ def save_json_file(path: Path, value: Any) -> None:
     path.write_text(json.dumps(value, indent=2, sort_keys=True), encoding="utf-8")
 
 
-def _session_index_path(config: dict[str, Any]) -> Path:
-    return expand_path(str(config["general"]["cache_dir"])) / "session-index.json"
+def _session_index_path(config: dict[str, Any], pid: int | None = None) -> Path:
+    base = expand_path(str(config["general"]["cache_dir"]))
+    name = f"session-index-{pid}.json" if pid else "session-index.json"
+    return base / name
 
 
 def save_session_index(config: dict[str, Any], entries: list[tuple[str, dict[str, Any]]]) -> None:
-    """Persist the displayed list order so numeric IDs stay consistent across commands."""
+    """
+    Persist the displayed list order so numeric IDs stay consistent across
+    commands.  Writes two files:
+      session-index-<PID>.json  — owned by this process (not clobbered by
+                                   concurrent uptrack ls runs)
+      session-index.json        — symlink / copy pointing at the latest run
+                                   (used as fallback when PID file is gone)
+    """
     index = {str(i): msgid for i, (msgid, _) in enumerate(entries, start=1)}
-    save_json_file(_session_index_path(config), index)
+    pid_path = _session_index_path(config, pid=os.getpid())
+    latest_path = _session_index_path(config)
+    save_json_file(pid_path, index)
+    # Atomically update the "latest" pointer
+    try:
+        tmp = latest_path.with_suffix(".tmp")
+        import shutil as _shutil
+        _shutil.copy2(pid_path, tmp)
+        tmp.replace(latest_path)
+    except Exception:
+        pass
 
 
 def load_session_index(config: dict[str, Any]) -> dict[str, str]:
-    """Load the last-displayed list order. Returns {} if not found."""
+    """
+    Load the most-recently-written session index.
+    Preference order:
+      1. session-index-<PID>.json for the current process (uptrack ls
+         calling show/open inline in interactive mode)
+      2. The most recently modified session-index-*.json file
+      3. session-index.json (the atomic latest-pointer copy)
+    """
+    cache_dir = expand_path(str(config["general"]["cache_dir"]))
+
+    # 1. Current process owns a file
+    pid_path = _session_index_path(config, pid=os.getpid())
+    if pid_path.exists():
+        result = load_json_file(pid_path, default={})
+        if result:
+            return result
+
+    # 2. Most recently modified PID-specific file
+    try:
+        pid_files = sorted(
+            cache_dir.glob("session-index-*.json"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for pf in pid_files:
+            result = load_json_file(pf, default={})
+            if result:
+                return result
+    except Exception:
+        pass
+
+    # 3. Latest atomic copy
     return load_json_file(_session_index_path(config), default={})
 
 
