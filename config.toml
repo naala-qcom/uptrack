@@ -4,40 +4,69 @@
 
 [general]
 state_file   = "~/.local/share/uptrack/state.json"
-cache_dir    = "~/.cache/uptrack"
+cache_dir    = ".uptrack/cache"
 notify       = true          # desktop notify-send notifications
 color        = true          # colorized terminal output
 default_subsystem = "display"
 
 [sources.lore]
 enabled  = true
-# Feeds polled — lore returns Atom for ?q=…&x=A
+# Feeds polled -- lore returns Atom for ?q=...&x=A
 feeds = [
-    # Primary MSM DRM list
-    { url = "https://lore.kernel.org/all/?q=drm%2Fmsm&x=A",          label = "drm/msm", subsystem = "display" },
-    { url = "https://lore.kernel.org/all/?q=phy%2Fqualcomm&x=A",     label = "phy/qualcomm", subsystem = "phy" },
-    { url = "https://lore.kernel.org/all/?q=qualcomm+display&x=A",   label = "qcom-display", subsystem = "display" },
-    { url = "https://lore.kernel.org/all/?q=drivers%2Fgpu%2Fdrm%2Fmsm&x=A", label = "gpu/drm/msm", subsystem = "display" },
-    { url = "https://lore.kernel.org/all/?q=msm+dp&x=A",             label = "msm-dp", subsystem = "display" },
-    { url = "https://lore.kernel.org/all/?q=msm+dsi&x=A",            label = "msm-dsi", subsystem = "display" },
-    { url = "https://lore.kernel.org/all/?q=msm+hdmi&x=A",           label = "msm-hdmi", subsystem = "display" },
-    { url = "https://lore.kernel.org/all/?q=qcom+mdss&x=A",          label = "qcom-mdss", subsystem = "display" },
+    # ---- Direct display patches ----
+    { url = "https://lore.kernel.org/all/?q=drm%2Fmsm&x=A",                  label = "drm/msm",        subsystem = "display" },
+    { url = "https://lore.kernel.org/all/?q=qualcomm+display&x=A",           label = "qcom-display",   subsystem = "display" },
+    { url = "https://lore.kernel.org/all/?q=drivers%2Fgpu%2Fdrm%2Fmsm&x=A", label = "gpu/drm/msm",    subsystem = "display" },
+    { url = "https://lore.kernel.org/all/?q=msm+dp&x=A",                     label = "msm-dp",         subsystem = "display" },
+    { url = "https://lore.kernel.org/all/?q=msm+dsi&x=A",                    label = "msm-dsi",        subsystem = "display" },
+    { url = "https://lore.kernel.org/all/?q=msm+hdmi&x=A",                   label = "msm-hdmi",       subsystem = "display" },
+    { url = "https://lore.kernel.org/all/?q=qcom+mdss&x=A",                  label = "qcom-mdss",      subsystem = "display" },
+
+    # ---- Display dependency: Clock / dispcc / mdpcc ----
+    { url = "https://lore.kernel.org/all/?q=dispcc+qualcomm&x=A",            label = "dispcc",         subsystem = "clk" },
+    { url = "https://lore.kernel.org/all/?q=mdpcc+qcom&x=A",                 label = "mdpcc",          subsystem = "clk" },
+    { url = "https://lore.kernel.org/all/?q=gcc+qcom+display&x=A",           label = "gcc-disp",       subsystem = "clk" },
+
+    # ---- Display dependency: PHY (DSI, DP, LVDS) ----
+    { url = "https://lore.kernel.org/all/?q=phy%2Fqualcomm&x=A",             label = "phy/qualcomm",   subsystem = "phy" },
+    { url = "https://lore.kernel.org/all/?q=qcom+dsi+phy&x=A",               label = "qcom-dsi-phy",   subsystem = "phy" },
+    { url = "https://lore.kernel.org/all/?q=qcom+dp+phy&x=A",                label = "qcom-dp-phy",    subsystem = "phy" },
+
+    # ---- Display dependency: Interconnect / bandwidth ----
+    { url = "https://lore.kernel.org/all/?q=qcom+interconnect+display&x=A",  label = "icc-disp",       subsystem = "interconnect" },
+
+    # ---- Display dependency: Power domains / GDSC ----
+    { url = "https://lore.kernel.org/all/?q=qcom+gdsc+display&x=A",          label = "gdsc-disp",      subsystem = "power" },
+
+    # ---- Display dependency: Regulator / PMIC ----
+    { url = "https://lore.kernel.org/all/?q=qcom+regulator+display&x=A",     label = "vreg-disp",      subsystem = "regulator" },
+
+    # ---- Display dependency: IOMMU / SMMU ----
+    { url = "https://lore.kernel.org/all/?q=qcom+smmu+display&x=A",          label = "smmu-disp",      subsystem = "iommu" },
+
+    # ---- Display dependency: Pinctrl ----
+    { url = "https://lore.kernel.org/all/?q=qcom+pinctrl+display&x=A",       label = "pinctrl-disp",   subsystem = "pinctrl" },
+
+    # ---- Display dependency: drm/bridge + drm/panel ----
+    { url = "https://lore.kernel.org/all/?q=qcom+drm+bridge&x=A",            label = "drm-bridge",     subsystem = "drm/bridge" },
+    { url = "https://lore.kernel.org/all/?q=qcom+drm+panel&x=A",             label = "drm-panel",      subsystem = "drm/panel" },
 ]
 
 [sources.patchwork]
 enabled  = true
 base_url = "https://patchwork.kernel.org/api"
-# Projects to monitor — run `uptrack projects` to list all
+# Projects to monitor -- run `uptrack projects` to list all
 projects = [
-    { id = 21,  name = "dri-devel", subsystem = "display" },
-    { id = 107, name = "linux-arm-msm", subsystem = "display" },
-    { id = 456, name = "linux-phy", subsystem = "phy" },
+    { id = 21,  name = "dri-devel",      subsystem = "display" },
+    { id = 107, name = "linux-arm-msm",  subsystem = "display" },
+    { id = 456, name = "linux-phy",      subsystem = "phy" },
 ]
 # Keyword filters applied to patch titles fetched from patchwork
 keywords = [
     "drm/msm", "msm/dp", "msm/dsi", "msm/hdmi", "msm/disp",
     "qcom display", "qualcomm display", "mdss", "dpu", "gpu/drm/msm",
     "phy/qualcomm", "qmp phy", "qusb2",
+    "dispcc", "mdpcc", "gdsc", "interconnect", "smmu",
 ]
 
 [notify]
@@ -47,3 +76,30 @@ urgency = "normal"          # low | normal | critical
 [b4]
 # How b4 am fetches patches from lore
 am_opts = "--outdir /tmp/uptrack-patches"
+
+[merge_check]
+# Hide patches already present in downstream branch during `uptrack list`.
+enabled = true
+repo_url = "git@github.com:qualcomm-linux/kernel.git"
+repo_path = ".uptrack/repos/qualcomm-kernel"
+branch = "qcom-next"
+patchid_window_days = 365
+commit_prefixes = ["BACKPORT", "FROMLIST", "FROMGIT"]
+use_patch_id_fallback = false
+clone_depth = 1000
+strict = false
+sync_timeout_sec = 30    # give up after 30s and use cached snapshot
+sync_min_interval_sec = 300   # skip fetch if last one was <5 min ago
+
+[llm]
+# LLM-based display-dependency classifier used by `uptrack ls`.
+# When enabled, patches from non-display feeds are sent to the LLM to decide
+# whether they are dependencies the MSM display driver needs (clk, phy, etc.).
+# Results are cached in <cache_dir>/llm-dep-cache.json.
+enabled = false                      # set to true + provide API key to activate
+api_base = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"       # env-var that holds the key (never stored in config)
+model = "gpt-4o-mini"
+temperature = 0.0
+max_tokens = 5
+timeout_sec = 30
