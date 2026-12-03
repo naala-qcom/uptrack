@@ -1,237 +1,208 @@
 # Uptrack
 
-A generic upstream patch tracker for monitoring mailing-list and patchwork activity across multiple Linux subsystems.
+Uptrack tracks upstream Linux kernel patches that affect Qualcomm MSM display
+and all subsystems that display depends on (clocks, PHYs, power domains,
+interconnect, IOMMU, pinctrl, regulators, DRM bridges/panels, etc.).
 
-Uptrack polls configured lore Atom feeds and Patchwork projects, stores normalized patch metadata in local state, and provides commands to list, inspect, open, and apply patches.
+It polls lore Atom feeds and Patchwork, filters out patches already present in
+the `qcom-next` downstream branch, and shows only what is genuinely pending.
 
-## Features
+## What it tracks
 
-- Polls both lore Atom feeds and Patchwork REST API
-- Deduplicates by message-id (`msgid`)
-- Tracks patch state (`new`, `seen`, `ignored`)
-- Supports subsystem tagging and filtering (`--subsystem`)
-- Can hide patches already merged in a downstream branch (`qcom-next` by default)
-- **`uptrack ls` — smart display-centric view**: lists display patches AND their dependency patches (clk, phy, power, interconnect, iommu, pinctrl, regulator, drm/bridge, drm/panel, …) that are on LKML/lore but NOT yet in `qcom-next`
-- **LLM-based dependency classifier**: uses an OpenAI-compatible LLM to reason about whether a non-display patch is required by the MSM display driver; results are cached
-- Paged list output (via `less`) with optional interactive selection
-- Opens full thread content (cover letter + patches) in a cleaned, readable view
-- Applies patches via `b4 am`
+**Direct display patches** — `drivers/gpu/drm/msm`, DPU, DSI, DP, HDMI, MDSS.
+
+**Display dependency patches** — anything that can affect display:
+- Clock drivers: `dispcc`, `mdpcc`, `gcc` display clocks
+- PHY drivers: DSI PHY, DP PHY, QMP combo PHY
+- Power domains / GDSC
+- Interconnect / bandwidth votes
+- IOMMU / SMMU
+- Pinctrl / pinmux
+- Regulators / PMIC VREG
+- DRM bridges and panels
+- DMA, OPP, devfreq, reset controllers
+
+Dependency classification uses a two-stage approach:
+1. **Heuristic** — subsystem tag matched against a known dependency list (zero cost, always on)
+2. **LLM classifier** — optional OpenAI-compatible LLM asked whether the patch
+   affects `drivers/gpu/drm/msm`; results cached so each patch is classified once
 
 ## Requirements
 
 - Python 3.10+
 - `curl`
-- `b4` (required for `am` and `open`)
-- Optional: `fzf` for interactive list selection
+- `b4` (for `am` and `open`)
+- SSH access to `github.com` (for qcom-next merge-check)
+- Optional: `fzf` for interactive selection
 - Optional: `notify-send` for desktop notifications
-- Optional: OpenAI-compatible API key for LLM dependency classification (`uptrack ls`)
+- Optional: OpenAI-compatible API key for LLM dependency classification
 
 ## Installation
 
 ```bash
-git clone <your-repo-url>
+git clone git@github.com:naala-qcom/uptrack.git
 cd uptrack
 ./install.sh
 ```
 
-This installs:
+Installs `~/.local/bin/uptrack`. Add `~/.local/bin` to `PATH` if needed.
 
-- `~/.local/bin/uptrack` (primary command)
-
-If needed, add `~/.local/bin` to your `PATH`.
-
-## Quick Start
+## Quick start
 
 ```bash
-uptrack fetch
-uptrack ls                  # display patches + LLM-identified deps, not in qcom-next
-uptrack ls --no-llm         # same but heuristics only (no LLM calls)
-uptrack ls --all            # include already-merged patches
-uptrack list                # full generic list
-uptrack show 1
-uptrack open 1
-uptrack am 1
+uptrack fetch          # pull latest patches from lore + patchwork
+uptrack ls             # show display + dependency patches not in qcom-next
+uptrack show 3         # show details for patch #3
+uptrack open 3         # read full thread (cover letter + patches)
+uptrack am 3           # apply patch #3 with b4
+uptrack mark 3 seen    # mark as seen
 ```
 
 ## Commands
 
-- `fetch` - Poll sources and update local state
-- `ls` - **Display-centric smart list**: show display patches + dependency patches not yet in qcom-next (uses LLM)
-- `ls --no-llm` - Same as `ls` but skip LLM calls (heuristic subsystem matching only)
-- `ls --all` - Include already-merged patches
-- `ls --interactive` - Interactive selection mode
-- `list` - Show paged patch list (unmerged only when merge-check is enabled)
-- `list --interactive` - Interactive selection mode
-- `list --all` - Include patches already merged in downstream branch
-- `show <id>` - Show patch metadata
-- `open <id-or-link>` - Open full thread content in lore-style cleaned view
-- `am <id>` - Run `b4 am <msgid>`
-- `watch --interval <seconds>` - Continuous polling loop
-- `projects` - List Patchwork projects from API
-- `projects --config-only` - List configured projects only
-- `mark <id> seen|ignored` - Update patch label/state
+| Command | Description |
+|---|---|
+| `fetch` | Poll lore feeds and Patchwork, update local state |
+| `ls` | List display + dependency patches not yet in qcom-next |
+| `ls --all` | Same but include already-merged patches |
+| `ls --interactive` | Interactive mode: fzf or numbered prompt to select a patch |
+| `ls --no-llm` | Skip LLM classifier, use heuristics only |
+| `show <id>` | Show patch metadata (msgid, version, series, upgrade status) |
+| `open <id>` | Open full thread via `b4 mbox` (always fetches cover letter) |
+| `am <id>` | Apply patch with `b4 am` |
+| `mark <id> seen\|ignored` | Update patch label |
+| `watch` | Continuous fetch loop with desktop notifications |
+| `projects` | List Patchwork project IDs from API |
 
-## ID Resolution
+`<id>` can be a list index (`3`), exact message-id, or unique title substring.
+Index numbers from `uptrack ls` are consistent across `show`, `open`, `am`, and `mark`.
 
-For commands that take an id, you can use:
-
-- list index (for example `1`)
-- exact message-id (for example `<abc@host>`)
-- unique title/msgid substring
-- lore URL (for `open`)
-
-## Subsystem Filtering
-
-Use `--subsystem` before the subcommand:
-
-```bash
-uptrack --subsystem display list
-uptrack --subsystem phy show 1
-uptrack --subsystem clk open 3
-```
-
-Index-based ids are resolved within the filtered subsystem list.
-
-## `uptrack ls` — Display + Dependency View
-
-`uptrack ls` is the primary command for Qualcomm display work. It answers:
-
-> _"Which patches are on LKML/lore that affect MSM display — either directly or as a dependency — and are not yet in qcom-next?"_
-
-**Two-stage classification:**
-
-1. **Heuristic (always active)** — patches whose `subsystem` tag matches a known display-dependency list (`clk`, `phy`, `regulator`, `power`, `interconnect`, `iommu`, `pinctrl`, `dma`, `gdsc`, `opp`, `devfreq`, `drm/bridge`, `drm/panel`, `pwm`, `reset`) are automatically included as dependencies.
-
-2. **LLM classifier (optional)** — when `[llm].enabled = true`, any patch that isn't handled by the heuristic is sent to the configured LLM. The LLM is asked whether the patch is a dependency the Qualcomm MSM display driver needs. Results are cached in `<cache_dir>/llm-dep-cache.json` so each patch is only classified once.
-
-**Output layout:**
+## `uptrack ls` output
 
 ```
 ── Display patches ──────────────────────────────────
-  1 * [lore] [display] [new] 2026-11-30 drm/msm: add support for …
-        <abc123@kernel.org>
+  1 * [lore] [display] [new] [2p] 2026-11-01 [PATCH 0/2] drm/msm: add SM8550 DPU support
+      <20261101212458.2431191-1-author@host>
+
+  4 * [lore] [display] [new] [v4↑v2] [3p] 2026-10-30 [PATCH v4 0/3] drm/msm/dsi: fix DSC slice config
+      <20261030-dsi-dsc-v4-0-abc123@host>
 
 ── Display dependencies (LLM/heuristic) ─────────────
-  5 * [lore] [clk] [new] [dep] 2026-11-29 clocks: qcom: dispcc: add …
-        <def456@kernel.org>
+  8 * [lore] [clk] [new] [dep] [2p] 2026-10-29 [PATCH 0/2] clk: qcom: dispcc-sm8750: add display clocks
+      <20261029-dispcc-v1-0-def456@host>
 ```
 
-## LLM Configuration
+**Markers:**
+- `*` — not yet seen
+- `[Np]` — series has N patches (cover letter represents all)
+- `[vN↑vM]` — newer version on LKML (vN) while qcom-next has vM
+- `[dep]` — dependency patch (not direct display, but display needs it)
 
-Configure the LLM in `config.toml`:
+## Merge check
 
-```toml
-[llm]
-enabled = true                       # enable LLM classifier
-api_base = "https://api.openai.com/v1"
-api_key_env = "OPENAI_API_KEY"       # env-var name (never stored in config)
-model = "gpt-4o-mini"
-temperature = 0.0
-max_tokens = 5
-timeout_sec = 30
+Uptrack clones `qcom-next` shallowly (depth 1000) and builds an index of
+message-ids from commit `Link:` trailers for commits prefixed with
+`BACKPORT:`, `FROMLIST:`, or `FROMGIT:`. Patches whose message-id appears
+in this index are considered merged and hidden from `uptrack ls`.
+
+The clone is refreshed at most once every 5 minutes (`sync_min_interval_sec`).
+On timeout or network failure uptrack falls back to the cached snapshot with
+a warning rather than erroring out.
+
+## Patch version tracking
+
+Each patch series version is a single row. If qcom-next has v2 and LKML has
+v3 and v4, both appear:
+
+```
+  5 * [lore] [display] [new] [v4↑v2] [5p] ...  [PATCH v4 0/5] drm/msm: feature
+  6 * [lore] [display] [new] [v3↑v2] [5p] ...  [PATCH v3 0/5] drm/msm: feature
 ```
 
-The API key is read at runtime from the environment variable named by `api_key_env`. Any OpenAI-compatible endpoint (Ollama, vLLM, llama.cpp server, etc.) works — just set `api_base` accordingly.
-
-**Disable for a single run:**
-
-```bash
-uptrack ls --no-llm
-```
-
-**Cache:** LLM classification results are stored in `<cache_dir>/llm-dep-cache.json`. Delete or edit this file to re-classify patches.
+Older versions that are already superseded by what is in qcom-next are hidden.
 
 ## Configuration
 
-Default config file: `config.toml`
-
-Key sections:
-
-- `[general]` - state/cache paths, color, notify, default subsystem
-- `[sources.lore]` - feed list with labels and optional `subsystem`
-- `[sources.patchwork]` - project list with optional `subsystem`, keyword filter
-- `[notify]` - notification command settings
-- `[b4]` - `b4 am` options
-- `[merge_check]` - downstream branch comparison (msg-id + patch-id)
-- `[llm]` - LLM classifier for `uptrack ls` dependency detection
-
-### Subsystem tagging convention
-
-| `subsystem` value | Meaning |
-|---|---|
-| `display` | Direct MSM display patch |
-| `clk` | Clock driver (dispcc, mdpcc, gcc) |
-| `phy` | PHY driver (DSI, DP, LVDS) |
-| `interconnect` | Interconnect / bandwidth votes |
-| `power` | Power domain / GDSC |
-| `regulator` | Regulator / PMIC |
-| `iommu` | IOMMU / SMMU |
-| `pinctrl` | Pin control / mux |
-| `drm/bridge` | DRM bridge drivers |
-| `drm/panel` | DRM panel drivers |
-| `dma` | DMA engine |
-
-## Downstream Merge Check
-
-When `[merge_check].enabled = true`, `uptrack list` and `uptrack ls` hide patches already present in the configured downstream branch.
-
-Matching strategy:
-
-- commit-by-commit scan of `qcom-next` for configured subject prefixes
-- extract `Link:` trailers and message-ids from commit messages
-- msg-id match against tracked upstream entries
-- optional fallback patch-id match (`git patch-id --stable`) using single-message mbox from lore
-
-Default config:
+Default config: `config.toml` in the uptrack directory.
 
 ```toml
-[merge_check]
+[general]
+state_file = "~/.local/share/uptrack/state.json"
+cache_dir  = ".uptrack/cache"
+
+[sources.lore]
 enabled = true
-repo_url = "https://github.com/qualcomm-linux/kernel.git"
-repo_path = ".uptrack/repos/qualcomm-kernel"
-branch = "qcom-next"
-patchid_window_days = 365
-commit_prefixes = ["BACKPORT", "FROMLIST", "FROMGIT"]
-use_patch_id_fallback = false
-clone_depth = 1000
-strict = true
-sync_timeout_sec = 120
+feeds = [
+    # Direct display
+    { url = "https://lore.kernel.org/all/?q=drm%2Fmsm&x=A", label = "drm/msm", subsystem = "display" },
+    # Display dependency: clock
+    { url = "https://lore.kernel.org/all/?q=dispcc+qualcomm&x=A", label = "dispcc", subsystem = "clk" },
+    # ... more feeds
+]
+
+[sources.patchwork]
+enabled  = true
+projects = [
+    { id = 21,  name = "dri-devel",     subsystem = "display" },
+    { id = 107, name = "linux-arm-msm", subsystem = "display" },
+]
+keywords = ["drm/msm", "dpu", "mdss", "dispcc", ...]
+
+[merge_check]
+enabled               = true
+repo_url              = "git@github.com:qualcomm-linux/kernel.git"
+repo_path             = ".uptrack/repos/qualcomm-kernel"
+branch                = "qcom-next"
+clone_depth           = 1000
+commit_prefixes       = ["BACKPORT", "FROMLIST", "FROMGIT"]
+sync_timeout_sec      = 30
+sync_min_interval_sec = 300
+strict                = false
+
+[llm]
+enabled     = false
+api_base    = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"   # env-var name, never stored here
+model       = "gpt-4o-mini"
 ```
 
-Notes:
+### Enabling LLM classification
 
-- Uptrack fetches latest `origin/qcom-next` on every `list`/`ls` before filtering.
-- Relative paths in `config.toml` are resolved from the config file directory.
-- `patchid_window_days` limits patch-id indexing to recent downstream commits for performance.
-- `0` means full history (more accurate but can be very slow on large branches).
-- `commit_prefixes` controls which downstream commits are considered for `Link:` based matching.
-- `use_patch_id_fallback` enables slower diff-based matching when commit-link msg-id is missing.
-- `clone_depth` keeps the merge-check clone shallow to reduce disk usage.
-- `strict = true` makes `uptrack list`/`ls` fail instead of silently showing all entries when merge-check is unavailable.
+```bash
+export OPENAI_API_KEY=sk-...
+# set enabled = true in [llm] section
+uptrack ls
+```
 
-## State File
+Any OpenAI-compatible endpoint works (Ollama, vLLM, llama.cpp):
 
-Default state path:
+```toml
+[llm]
+enabled  = true
+api_base = "http://localhost:11434/v1"
+model    = "llama3"
+```
 
-- `~/.local/share/uptrack/state.json`
+## State file
 
-Each entry includes:
+`~/.local/share/uptrack/state.json` — one entry per message-id:
 
-- `title`
-- `date`
-- `url`
-- `source` (`lore` or `patchwork`)
-- `subsystem`
-- `seen`
-- `label`
-- `dep_display` (set to `true` on dependency patches included by `ls`)
-
-## Notes
-
-- Python TOML loading order: `tomllib` -> `tomli` -> built-in minimal fallback parser
-- `open` uses `b4 mbox` and renders a cleaned thread view
-- `watch` can send notifications when new patches are found
-- LLM dep-cache is stored in `<cache_dir>/llm-dep-cache.json`; delete to re-classify
+```json
+{
+  "<msgid@host>": {
+    "title": "[PATCH v4 0/3] drm/msm: ...",
+    "date": "2026-11-01T18:00:20Z",
+    "source": "lore",
+    "subsystem": "display",
+    "patch_version": 4,
+    "patch_part": 0,
+    "patch_total": 3,
+    "series_key": "drm/msm: ...",
+    "seen": false,
+    "label": "new"
+  }
+}
+```
 
 ## License
 

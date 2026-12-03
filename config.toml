@@ -1,13 +1,12 @@
 # Copyright (c) 2026 Uptrack contributors
 # SPDX-License-Identifier: MIT
-# Uptrack Configuration (generic upstream patch tracker)
+# Uptrack Configuration — Qualcomm MSM display patch tracker
 
 [general]
 state_file   = "~/.local/share/uptrack/state.json"
 cache_dir    = ".uptrack/cache"
 notify       = true          # desktop notify-send notifications
 color        = true          # colorized terminal output
-default_subsystem = "display"
 
 [sources.lore]
 enabled  = true

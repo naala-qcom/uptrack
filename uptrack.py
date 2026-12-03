@@ -208,7 +208,6 @@ def load_config(path: Path) -> dict[str, Any]:
     data["general"]["cache_dir"] = str(cache_dir)
     data["general"].setdefault("notify", True)
     data["general"].setdefault("color", True)
-    data["general"].setdefault("default_subsystem", "default")
 
     data.setdefault("sources", {})
     data["sources"].setdefault("lore", {})
@@ -823,59 +822,6 @@ def _version_tag(item: dict[str, Any], color: bool) -> str:
     if total > 0:
         parts.append(colorize(f"[{total}p]", Colors.BLUE, color))
     return (" ".join(parts) + " ") if parts else ""
-
-
-def print_list(entries: list[tuple[str, dict[str, Any]]], color: bool) -> None:
-    if not entries:
-        print("No patches in state. Run: uptrack fetch")
-        return
-
-    for i, (msgid, item) in enumerate(entries, start=1):
-        label = item.get("label", "new")
-        seen = item.get("seen", False)
-        source = item.get("source", "?")
-        subsystem = item.get("subsystem", "default")
-        marker = " " if seen else "*"
-        if label == "ignored":
-            label_str = colorize(label, Colors.RED, color)
-        elif label == "new":
-            label_str = colorize(label, Colors.GREEN, color)
-        else:
-            label_str = colorize(label, Colors.YELLOW, color)
-
-        idx = colorize(f"{i:3d}", Colors.CYAN, color)
-        src = colorize(source, Colors.MAGENTA, color)
-        vtag = _version_tag(item, color)
-        print(f"{idx} {marker} [{src}] [{subsystem}] [{label_str}] {vtag}{item.get('date', '')} {item.get('title', '')}")
-        if msgid:
-            print(f"      {msgid}")
-
-
-def format_list(entries: list[tuple[str, dict[str, Any]]], color: bool) -> str:
-    if not entries:
-        return "No patches in state. Run: uptrack fetch\n"
-
-    lines: list[str] = []
-    for i, (msgid, item) in enumerate(entries, start=1):
-        label = item.get("label", "new")
-        seen = item.get("seen", False)
-        source = item.get("source", "?")
-        subsystem = item.get("subsystem", "default")
-        marker = " " if seen else "*"
-        if label == "ignored":
-            label_str = colorize(label, Colors.RED, color)
-        elif label == "new":
-            label_str = colorize(label, Colors.GREEN, color)
-        else:
-            label_str = colorize(label, Colors.YELLOW, color)
-
-        idx = colorize(f"{i:3d}", Colors.CYAN, color)
-        src = colorize(source, Colors.MAGENTA, color)
-        vtag = _version_tag(item, color)
-        lines.append(f"{idx} {marker} [{src}] [{subsystem}] [{label_str}] {vtag}{item.get('date', '')} {item.get('title', '')}")
-        if msgid:
-            lines.append(f"      {msgid}")
-    return "\n".join(lines) + "\n"
 
 
 def output_with_pager(text: str) -> None:
@@ -1510,35 +1456,8 @@ def show_patch(msgid: str, item: dict[str, Any]) -> None:
         print(f"upgrade: v{merged_v} is in qcom-next; this is v{this_v} (newer by {this_v - merged_v} version(s))")
 
 
-def cmd_list(args: argparse.Namespace, config: dict[str, Any], state: dict[str, dict[str, Any]]) -> int:
-    entries = sorted_entries(state, subsystem=args.subsystem)
-    if not args.all:
-        try:
-            entries = filter_unmerged_entries(entries, config)
-        except RuntimeError as exc:
-            print(f"merge-check error: {exc}", file=sys.stderr)
-            print("hint: use 'uptrack list --all' to bypass merge-check temporarily", file=sys.stderr)
-            return 2
-    entries = collapse_to_versions(entries)
-    save_session_index(config, entries)
-    color = bool(config["general"].get("color", True))
-    if args.interactive:
-        print_list(entries, color)
-    else:
-        output_with_pager(format_list(entries, color))
-        return 0
-
-    selected = _list_with_fzf(entries)
-    if selected is None:
-        selected = _list_with_prompt(entries)
-    if selected and selected in state:
-        print()
-        show_patch(selected, state[selected])
-    return 0
-
-
 def cmd_show(args: argparse.Namespace, config: dict[str, Any], state: dict[str, dict[str, Any]]) -> int:
-    msgid = resolve_id(args.id, state, subsystem=args.subsystem, config=config)
+    msgid = resolve_id(args.id, state, config=config)
     if not msgid:
         print(f"Patch not found: {args.id}", file=sys.stderr)
         return 2
@@ -1547,7 +1466,7 @@ def cmd_show(args: argparse.Namespace, config: dict[str, Any], state: dict[str, 
 
 
 def cmd_am(args: argparse.Namespace, config: dict[str, Any], state: dict[str, dict[str, Any]]) -> int:
-    msgid = resolve_id(args.id, state, subsystem=args.subsystem, config=config)
+    msgid = resolve_id(args.id, state, config=config)
     if not msgid:
         print(f"Patch not found: {args.id}", file=sys.stderr)
         return 2
@@ -1644,7 +1563,7 @@ def _find_cover_letter(msgid: str, state: dict[str, dict[str, Any]]) -> str:
 
 def cmd_open(args: argparse.Namespace, config: dict[str, Any], state: dict[str, dict[str, Any]]) -> int:
     target = args.id_or_link
-    msgid = resolve_any_target(target, state, subsystem=args.subsystem, config=config)
+    msgid = resolve_any_target(target, state, config=config)
     if not msgid:
         print(f"Could not resolve patch target: {target}", file=sys.stderr)
         return 2
@@ -1749,7 +1668,7 @@ def cmd_projects(args: argparse.Namespace, config: dict[str, Any], state: dict[s
 
 
 def cmd_mark(args: argparse.Namespace, config: dict[str, Any], state: dict[str, dict[str, Any]]) -> int:
-    msgid = resolve_id(args.id, state, subsystem=args.subsystem, config=config)
+    msgid = resolve_id(args.id, state, config=config)
     if not msgid:
         print(f"Patch not found: {args.id}", file=sys.stderr)
         return 2
@@ -1961,7 +1880,7 @@ def cmd_ls(args: argparse.Namespace, config: dict[str, Any], state: dict[str, di
             all_entries = filter_unmerged_entries(all_entries, config)
         except RuntimeError as exc:
             print(f"merge-check error: {exc}", file=sys.stderr)
-            print("hint: use 'uptrack ls --all' to bypass merge-check temporarily", file=sys.stderr)
+            print("hint: uptrack ls --all  to bypass merge-check temporarily", file=sys.stderr)
             return 2
 
     # Keep display patches + LLM/heuristic-identified dependencies
@@ -1972,18 +1891,16 @@ def cmd_ls(args: argparse.Namespace, config: dict[str, Any], state: dict[str, di
     color = bool(config["general"].get("color", True))
 
     if args.interactive:
-        print_list(entries, color)
+        output = _format_ls(entries, color)
+        print(output, end="")
+        selected = _list_with_fzf(entries)
+        if selected is None:
+            selected = _list_with_prompt(entries)
+        if selected and selected in state:
+            print()
+            show_patch(selected, state[selected])
     else:
-        # Annotate dep patches visually before formatting
         output_with_pager(_format_ls(entries, color))
-        return 0
-
-    selected = _list_with_fzf(entries)
-    if selected is None:
-        selected = _list_with_prompt(entries)
-    if selected and selected in state:
-        print()
-        show_patch(selected, state[selected])
     return 0
 
 
@@ -2042,29 +1959,11 @@ def _ls_row(idx: int, msgid: str, item: dict[str, Any], color: bool, dep: bool) 
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="uptrack: generic upstream patch tracker")
+    p = argparse.ArgumentParser(description="uptrack: display patch tracker for Qualcomm MSM")
     p.add_argument("--config", default=DEFAULT_CONFIG, help="Path to config.toml")
-    p.add_argument(
-        "--subsystem",
-        default=None,
-        help="Filter to a subsystem tag (from feed/project 'subsystem' in config)",
-    )
-
     sp = p.add_subparsers(dest="cmd", required=True)
 
     sp.add_parser("fetch", help="Fetch lore + patchwork and update state")
-    p_list = sp.add_parser("list", help="Patch list (paged via less by default)")
-    p_list.add_argument(
-        "--interactive",
-        action="store_true",
-        help="Enable interactive selection (fzf/numbered prompt)",
-    )
-    p_list.add_argument(
-        "--all",
-        action="store_true",
-        help="Include entries already merged in configured downstream branch",
-    )
-
     p_show = sp.add_parser("show", help="Show patch details")
     p_show.add_argument("id", help="msgid, list index, or unique substring")
 
@@ -2125,7 +2024,6 @@ def main() -> int:
 
     handlers = {
         "fetch": cmd_fetch,
-        "list": cmd_list,
         "ls": cmd_ls,
         "show": cmd_show,
         "am": cmd_am,
